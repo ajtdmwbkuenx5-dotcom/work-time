@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>作業時間</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="作業時間">
+<meta name="theme-color" content="#eef1f3">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+:root{--bg:#eef1f3;--card:#fff;--ink:#16211f;--sub:#56635f;--line:#cfd7d5;--main:#0f5f57;--soft:#dcebe8;--stop:#b3261e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,"Hiragino Sans",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(110px + env(safe-area-inset-bottom))}
+h1{font-size:26px;margin:0 0 14px}h2{font-size:17px;margin:22px 0 8px}
+button,input,select{font:inherit;color:inherit}
+button{border:0;border-radius:12px;min-height:48px;padding:8px 16px;background:var(--card);border:1px solid var(--line);font-weight:600;touch-action:manipulation;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e39a1c;outline-offset:2px}
+button:disabled{opacity:.45}
+.big{width:100%;min-height:76px;font-size:23px;background:var(--main);border-color:var(--main);color:#fff}
+.stop,.danger{background:var(--stop);border-color:var(--stop);color:#fff}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.run{background:var(--main);color:#fff;text-align:center}
+.time{font-variant-numeric:tabular-nums;white-space:nowrap}
+#clock{font-size:60px;font-weight:700;line-height:1.2}
+.name{overflow-wrap:anywhere;min-width:0}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.chips button{min-height:58px;overflow-wrap:anywhere}
+.chips [aria-pressed=true]{background:var(--soft);border:3px solid var(--main);color:var(--main)}
+.chips button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+h2 .sub{font-weight:400;margin-left:8px}
+.add{background:none;border-style:dashed;color:var(--main)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.row+.row,.per+.row{border-top:1px solid var(--line)}
+.sub{color:var(--sub);font-size:15px}
+.list button{width:100%;border:0;border-radius:0;padding:12px 0;text-align:left;font-weight:400;background:none}
+.head{font-weight:700;font-size:19px;margin-bottom:4px}
+.task{padding:7px 0}
+.per{text-align:right;padding-bottom:8px}
+.date{display:flex;gap:8px;margin-bottom:12px}.date input{flex:1;min-width:0;text-align:center}
+input,select{width:100%;min-height:50px;border:1px solid #87938f;border-radius:10px;background:#fff;padding:8px 10px;-webkit-appearance:none;appearance:none}
+select{padding-right:36px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%2356635f' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 14px center}
+.space{height:90px}
+.bar{position:fixed;inset:auto 0 calc(67px + env(safe-area-inset-bottom));display:flex;gap:8px;padding:10px max(16px,calc(50% - 264px));background:var(--bg);border-top:1px solid var(--line)}
+.bar .big{flex:1 1 0;min-width:0;padding:8px;line-height:1.3}
+.bar .big:disabled{font-size:18px}
+.bar small{display:block;font-size:14px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav{position:fixed;inset:auto 0 0;background:#fff;border-top:1px solid var(--line);display:flex;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0;min-height:54px;color:var(--sub);background:none}
+nav [aria-current=page]{background:var(--soft);color:var(--main)}
+dialog{border:0;border-radius:18px;padding:20px;width:min(92vw,460px);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0 0 12px;font-size:21px}label{display:block;margin:12px 0;font-weight:600}
+.btns{display:flex;gap:8px;margin-top:18px}.btns button{flex:1}
+.pri{background:var(--main);color:#fff;border-color:var(--main)}
+.err{color:var(--stop);font-weight:600;margin:10px 0 0;white-space:pre-line}
+.wide{width:100%;margin-bottom:8px}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<nav aria-label="画面の切り替え">
+<button data-act="tab" data-id="timer">計測</button><button data-act="tab" data-id="day">記録</button><button data-act="tab" data-id="settings">設定</button>
+</nav>
+<dialog id="dlg"></dialog>
+<input id="file" type="file" accept=".json,application/json" hidden>
+<script>
+'use strict';
+const KEY = 'worktime-v1';
+const KINDS = { products: '製品', tasks: '作業' };
+const $ = s => document.querySelector(s);
+const main = $('#main'), dlg = $('#dlg');
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const now = () => Math.floor(Date.now() / 1000) * 1000; // 秒単位にそろえ、内訳と合計を一致させる
+const p2 = n => String(n).padStart(2, '0');
+const dayStr = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const hm = t => { const d = new Date(t); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const local = t => `${dayStr(t)}T${hm(t)}`;
+const dur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}`; };
+const shiftDay = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return dayStr(d); };
+
+// 生産数：未入力は null、0個は 0 として区別する
+const okQty = n => Number.isInteger(n) && n >= 0 && n <= 9999999;
+const readQty = el => { const v = el.value.normalize('NFKC').replace(/[,\s]/g, ''); return v === '' ? null : /^\d+$/.test(v) && okQty(+v) ? +v : NaN; };
+const pcs = n => n == null ? '' : `${n.toLocaleString('ja-JP')}個`;
+const perText = ms => {
+  const t = Math.round(ms / 100) / 10;
+  if (t < 0.1) return '0.1秒未満';
+  if (t < 60) return `${t}秒`;
+  const n = Math.round(ms / 1000);
+  return n < 3600 ? `${Math.floor(n / 60)}分${n % 60}秒` : `${Math.floor(n / 3600)}時間${Math.floor(n / 60) % 60}分${n % 60}秒`;
+};
+const qtyInput = v => `<label>生産数（個）<input name="qty" inputmode="numeric" autocomplete="off" placeholder="未入力" value="${v ?? ''}"></label>`;
+const QTY_ERR = '生産数は0以上の整数で入力してください。';
+
+function valid(d) {
+  const items = a => Array.isArray(a) && a.every(x => x && typeof x.id === 'string' && typeof x.name === 'string');
+  if (!d || !items(d.products) || !items(d.tasks) || !Array.isArray(d.records)) return false;
+  const P = new Set(d.products.map(x => x.id)), T = new Set(d.tasks.map(x => x.id));
+  return d.records.every(r => r && typeof r.id === 'string' && P.has(r.pid) && T.has(r.tid) && Number.isFinite(r.start) && (r.qty == null || okQty(r.qty)) &&
+    (r.end === null || (Number.isFinite(r.end) && r.end >= r.start))) && d.records.filter(r => r.end === null).length <= 1;
+}
+let db = { products: [], tasks: [], records: [] }, broken = false;
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return;
+  try { const d = JSON.parse(raw); if (!valid(d)) throw 0; db = d; }
+  catch { broken = true; }
+}
+load();
+let tab = 'timer', day = dayStr(Date.now()), sel = {};
+const running = () => db.records.find(r => r.end === null);
+const nameOf = (kind, id) => db[kind].find(x => x.id === id)?.name ?? '';
+function pickLast() {
+  const r = running() || db.records.reduce((a, b) => !a || b.start > a.start ? b : a, null);
+  if (r) sel = { products: r.pid, tasks: r.tid };
+}
+pickLast();
+
+// 保存に失敗したら画面だけ進まないよう、変更前に戻す
+function change(fn) {
+  const before = JSON.stringify(db);
+  fn();
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch { db = JSON.parse(before); render(); notice('保存できませんでした', 'iPhoneの空き容量と、プライベートブラウズになっていないかを確認してください。'); return false; }
+  render(); return true;
+}
+
+function render() {
+  document.querySelectorAll('nav button').forEach(b => b.dataset.id === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  main.innerHTML = broken ? '<h1>記録を読み込めません</h1><p>保存データが壊れている可能性があります。元のデータは残しています。バックアップがあれば読み込めます。</p><button class="wide" data-act="import">バックアップを読み込む</button>'
+    : { timer: timerView, day: dayView, settings: settingsView }[tab]();
+  tick();
+}
+const chips = kind => `<h2>${KINDS[kind]}${db[kind].some(x => !x.hidden) ? '<span class="sub">長押しで編集</span>' : ''}</h2><div class="chips">${db[kind].filter(x => !x.hidden).map(x =>
+  `<button data-act="pick" data-kind="${kind}" data-id="${esc(x.id)}" aria-pressed="${sel[kind] === x.id}">${esc(x.name)}</button>`).join('')}
+  <button class="add" data-act="item" data-kind="${kind}">＋ ${KINDS[kind]}を追加</button></div>`;
+const big = (act, label, pid, tid, cls = '') => `<button class="big ${cls}" data-act="${act}">${label}<small>${esc(nameOf('products', pid))}／${esc(nameOf('tasks', tid))}</small></button>`;
+function timerView() {
+  const r = running(), ready = ['products', 'tasks'].every(k => db[k].some(x => x.id === sel[k] && !x.hidden));
+  const same = r && r.pid === sel.products && r.tid === sel.tasks;
+  return `<h1>計測</h1>` + (r ? `<section class="card run"><div class="name"><b>${esc(nameOf('products', r.pid))}</b><br>${esc(nameOf('tasks', r.tid))}</div>
+    <div id="clock" class="time"></div><div>${dayStr(r.start) === dayStr(Date.now()) ? '' : dayStr(r.start) + ' '}${hm(r.start)} に開始</div></section>` : '') + chips('products') + chips('tasks') +
+    `<div class="space"></div><div class="bar">${r ? big('stop', '停止', r.pid, r.tid, 'stop') : ''}${same || (r && !ready) ? '' :
+      ready ? big('start', r ? '切り替える' : '開始', sel.products, sel.tasks) : '<button class="big" disabled>製品と作業を選んでください</button>'}</div>`;
+}
+// 日付をまたぐ記録は、その日の分だけを集計する
+function dayView() {
+  const a = +new Date(day + 'T00:00'), b = +new Date(shiftDay(day, 1) + 'T00:00'), t = now();
+  const rs = db.records.map(r => ({ ...r, ms: Math.min(r.end ?? t, b) - Math.max(r.start, a) }))
+    .filter(r => r.start < b && (r.end ?? t) >= a && (r.ms > 0 || r.start >= a)).sort((x, y) => x.start - y.start);
+  const sum = l => l.reduce((n, r) => n + Math.max(0, r.ms), 0);
+  // 日付をまたぐ記録の生産数は、終了した日に数える
+  const qty = r => r.end !== null && dayStr(Math.max(r.start, r.end - 1)) === day ? r.qty ?? null : null;
+  const count = l => l.reduce((n, r) => qty(r) === null ? n : (n ?? 0) + qty(r), null);
+  // 生産数を入力した記録だけで計算する。日付をまたぐ記録は、前日分も含めた全体の時間を使う
+  const per = l => {
+    const done = l.filter(r => qty(r) !== null), n = count(done);
+    if (!n) return '';
+    const miss = l.filter(r => r.end !== null && dayStr(Math.max(r.start, r.end - 1)) === day && qty(r) === null).length;
+    return `<div class="sub per">1個あたり <b>${perText(done.reduce((a, r) => a + r.end - r.start, 0) / n)}</b>${miss ? `<br>生産数が未入力の${miss}件を除いて計算` : ''}</div>`;
+  };
+  const by = (l, k) => [...new Set(l.map(r => r[k]))].map(id => ({ id, l: l.filter(r => r[k] === id) })).sort((x, y) => sum(y.l) - sum(x.l));
+  const at = x => x < a || x > b ? `${new Date(x).getMonth() + 1}/${new Date(x).getDate()} ${hm(x)}` : x === b ? '24:00' : hm(x);
+  return `<h1>1日の記録</h1><div class="date"><button data-act="shift" data-id="-1" aria-label="前の日">◀</button><input type="date" id="day" aria-label="日付" value="${day}"><button data-act="shift" data-id="1" aria-label="次の日">▶</button></div>
+  <section class="card row"><b>合計</b><b class="time" style="font-size:28px">${dur(sum(rs))}</b></section>` +
+  (rs.length ? by(rs, 'pid').map(p => `<section class="card"><div class="row head"><span class="name">${esc(nameOf('products', p.id))}</span><span class="time">${dur(sum(p.l))}</span></div>` +
+    by(p.l, 'tid').map(k => `<div class="row task"><span class="name">${esc(nameOf('tasks', k.id))}</span><span class="time">${count(k.l) === null ? '' : `<b>${pcs(count(k.l))}</b>　`}${dur(sum(k.l))}</span></div>${per(k.l)}`).join('') + '</section>').join('') +
+  `<h2>記録の一覧（押すと修正できます）</h2><section class="card list">${rs.map(r => `<button class="row" data-act="edit" data-id="${esc(r.id)}"><span class="name">${esc(nameOf('products', r.pid))}／${esc(nameOf('tasks', r.tid))}<br><span class="sub time">${at(r.start)}〜${r.end === null ? '計測中' : at(r.end)}</span></span><span class="time" style="text-align:right">${dur(r.ms)}${qty(r) === null ? '' : `<br><b>${pcs(qty(r))}</b>`}</span></button>`).join('')}</section>`
+  : '<p class="sub">この日の記録はありません。</p>') + '<button class="wide add" data-act="edit">＋ 記録を追加</button>';
+}
+function settingsView() {
+  return '<h1>設定</h1>' + Object.keys(KINDS).map(k => `<h2>${KINDS[k]}</h2><section class="card list">${db[k].map(x =>
+    `<button class="row" data-act="item" data-kind="${k}" data-id="${esc(x.id)}"><span class="name">${esc(x.name)}</span><span class="sub">${x.hidden ? '非表示' : '編集'}</span></button>`).join('') || '<span class="sub">まだ登録がありません。</span>'}</section>
+    <button class="wide add" data-act="item" data-kind="${k}">＋ ${KINDS[k]}を追加</button>`).join('') +
+  `<h2>バックアップ</h2><p class="sub">記録はこのiPhoneの中だけに保存されます。故障や機種変更に備えて、ときどき書き出してください。</p>
+  <button class="wide" data-act="export">バックアップを書き出す</button><button class="wide" data-act="import">バックアップを読み込む</button>`;
+}
+function tick() { const r = running(), c = $('#clock'); if (r && c) c.textContent = dur(now() - r.start); }
+setInterval(tick, 1000);
+
+function open(html, onSubmit) {
+  dlg.innerHTML = `<form novalidate>${html}</form>`;
+  dlg.firstChild.onsubmit = e => { e.preventDefault(); onSubmit?.(e.target); };
+  if (!dlg.open) dlg.showModal();
+}
+const close = () => dlg.close();
+const btns = (label, cls = 'pri', cancel = 'キャンセル') => `<p class="err" role="alert"></p><div class="btns"><button type="button" data-act="close">${cancel}</button><button class="${cls}">${label}</button></div>`;
+const fail = m => { $('#dlg .err').textContent = m; };
+function notice(title, text) { open(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="btns"><button class="pri">閉じる</button></div>`, close); }
+function ask(title, text, label, fn) { open(`<h2>${esc(title)}</h2><p>${esc(text)}</p>${btns(label, 'danger')}`, () => { close(); fn(); }); }
+
+function itemForm(kind, id) {
+  const x = db[kind].find(i => i.id === id), key = kind === 'products' ? 'pid' : 'tid';
+  const used = x && db.records.some(r => r[key] === id);
+  open(`<h2>${KINDS[kind]}を${x ? '編集' : '追加'}</h2><label>${KINDS[kind]}の名前<input name="name" maxlength="60" autocomplete="off" value="${esc(x?.name ?? '')}"></label>
+    ${x ? `<button type="button" class="wide" id="hide">${x.hidden ? '計測画面に表示する' : '計測画面に表示しない'}</button>${used ? '<p class="sub">記録があるため削除はできません。使わなくなったら非表示にしてください。</p>' : '<button type="button" class="wide" id="del">削除</button>'}` : ''}${btns('保存')}`, f => {
+    const name = f.elements.name.value.trim();
+    if (!name) return fail('名前を入力してください。');
+    if (db[kind].some(i => i.id !== id && i.name === name)) return fail('同じ名前がすでにあります。');
+    close();
+    change(() => { if (x) db[kind].find(i => i.id === id).name = name; else { const n = { id: uid(), name }; db[kind].push(n); sel[kind] = n.id; } });
+  });
+  if (x) $('#hide').onclick = () => { close(); change(() => { const i = db[kind].find(i => i.id === id); i.hidden = !i.hidden; }); };
+  if (x && !used) $('#del').onclick = () => { close(); change(() => { db[kind] = db[kind].filter(i => i.id !== id); }); };
+}
+function qtyForm(id) {
+  const r = db.records.find(x => x.id === id);
+  open(`<h2>生産数を入力</h2><p class="name">${esc(nameOf('products', r.pid))}／${esc(nameOf('tasks', r.tid))}<br><span class="sub time">${hm(r.start)}〜${hm(r.end)}（${dur(r.end - r.start)}）</span></p>${qtyInput(r.qty)}
+    <p class="sub">時間は記録済みです。生産数は「記録」から後で入力することもできます。</p>${btns('保存', 'pri', 'あとで')}`, f => {
+    const qty = readQty(f.elements.qty);
+    if (Number.isNaN(qty)) return fail(QTY_ERR);
+    close(); change(() => { db.records.find(x => x.id === id).qty = qty; });
+  });
+}
+function recordForm(id) {
+  const r = db.records.find(x => x.id === id), live = r?.end === null;
+  if (!db.products.length || !db.tasks.length) return notice('先に登録してください', '「設定」で製品と作業を1つ以上登録すると、記録を追加できます。');
+  const s0 = r ? r.start : null, e0 = r?.end ?? null;
+  const opts = (kind, cur) => db[kind].filter(x => !x.hidden || x.id === cur).map(x => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  open(`<h2>記録を${r ? '修正' : '追加'}</h2><label>製品<select name="pid">${opts('products', r?.pid ?? sel.products)}</select></label><label>作業<select name="tid">${opts('tasks', r?.tid ?? sel.tasks)}</select></label>
+    <label>開始<input type="datetime-local" name="start" value="${s0 ? local(s0) : day + 'T08:00'}"></label>
+    ${live ? '<p class="sub">計測中です。終了時刻は、停止した後に修正できます。</p>' : `<label>終了<input type="datetime-local" name="end" value="${e0 ? local(e0) : day + 'T09:00'}"></label>${qtyInput(r?.qty)}`}
+    ${r ? '<button type="button" class="wide" id="del">この記録を削除</button>' : ''}${btns('保存')}`, f => {
+    const g = f.elements;
+    // 変更していない時刻は、元の秒を保つ
+    const val = (el, old) => old && el.value === local(old) ? old : +new Date(el.value);
+    const start = val(g.start, s0), end = live ? null : val(g.end, e0), qty = live ? null : readQty(g.qty), t = now();
+    if (!g.pid.value || !g.tid.value) return fail('製品と作業を選んでください。');
+    if (!start || (!live && !end)) return fail('日時を入力してください。');
+    if (!live && end <= start && !(start === s0 && end === e0)) return fail('終了は開始より後にしてください。');
+    if (start > t || end > t) return fail('未来の時刻は記録できません。');
+    if (Number.isNaN(qty)) return fail(QTY_ERR);
+    const hit = db.records.find(x => x.id !== id && x.start < (end ?? t) && (x.end ?? t) > start);
+    const mark = hit && `${start}-${end}`;
+    if (hit && f.dataset.ok !== mark) {
+      f.dataset.ok = mark;
+      return fail(`「${nameOf('products', hit.pid)}／${nameOf('tasks', hit.tid)}」（${hm(hit.start)}〜${hit.end === null ? '計測中' : hm(hit.end)}）と時間が重なっています。\nこのままでよければ、もう一度「保存」を押してください。`);
+    }
+    close();
+    const v = { pid: g.pid.value, tid: g.tid.value, start, end, qty };
+    change(() => { if (r) Object.assign(db.records.find(x => x.id === id), v); else { db.records.push({ id: uid(), ...v }); day = dayStr(start); } });
+  });
+  if (r) $('#del').onclick = () => ask('この記録を削除しますか？', '削除した記録は元に戻せません。', '削除', () => change(() => { db.records = db.records.filter(x => x.id !== id); }));
+}
+async function exportData() {
+  const file = new File([JSON.stringify(db)], `作業時間バックアップ-${dayStr(Date.now())}.json`, { type: 'application/json' });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let d; try { d = JSON.parse(await f.text()); } catch {}
+  if (!valid(d)) return notice('読み込めませんでした', 'このアプリで書き出したバックアップファイルを選んでください。');
+  ask('バックアップを読み込みますか？', `今の記録（${db.records.length}件）は消え、バックアップの記録（${d.records.length}件）に置き換わります。`, '置き換える', () => { change(() => { db = d; broken = false; sel = {}; pickLast(); }); });
+};
+const acts = {
+  tab: d => { tab = d.id; if (tab === 'day') day = dayStr(Date.now()); render(); scrollTo(0, 0); },
+  pick: d => { sel[d.kind] = d.id; render(); },
+  start: () => { const prev = running()?.id; if (change(() => { const t = now(), r = running(); if (r) r.end = Math.max(r.start, t); db.records.push({ id: uid(), pid: sel.products, tid: sel.tasks, start: t, end: null, qty: null }); }) && prev) qtyForm(prev); },
+  stop: () => { const id = running()?.id; if (id && change(() => { const r = running(); r.end = Math.max(r.start, now()); })) qtyForm(id); },
+  shift: d => { day = shiftDay(day, +d.id); render(); },
+  item: d => itemForm(d.kind, d.id), edit: d => recordForm(d.id), close, export: exportData, import: () => $('#file').click()
+};
+// 長押しで編集。指を動かしたとき（スクロール）は取り消し、離したときのタップは無視する
+let hold = null, held = false;
+const endHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+document.addEventListener('pointerdown', e => {
+  endHold(); held = false;
+  const b = e.target.closest('[data-act=pick]');
+  if (!b || !e.isPrimary || e.button !== 0) return;
+  const { kind, id } = b.dataset;
+  hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { hold = null; held = true; itemForm(kind, id); }, 500) };
+});
+document.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) endHold(); });
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, endHold);
+addEventListener('scroll', endHold, { passive: true });
+document.addEventListener('contextmenu', e => { if (e.target.closest('[data-act=pick]')) e.preventDefault(); });
+document.addEventListener('click', e => { if (held && e.detail) { held = false; e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) acts[b.dataset.act](b.dataset); });
+main.addEventListener('change', e => { if (e.target.id === 'day') { day = e.target.value || dayStr(Date.now()); render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !dlg.open) render(); });
+// 別のタブで変更されたときも、古い内容で上書きしない
+addEventListener('storage', e => { if (e.key === KEY) { broken = false; db = { products: [], tasks: [], records: [] }; load(); if (dlg.open) close(); render(); } });
+render();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

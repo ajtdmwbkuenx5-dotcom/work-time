@@ -32,6 +32,7 @@ button:disabled{opacity:.45}
 .chips [aria-pressed=true]{background:var(--soft);border:3px solid var(--main);color:var(--main)}
 .chips button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 h2 .sub{font-weight:400;margin-left:8px}
+.chips .lift{background:var(--main)!important;color:#fff!important;border:3px solid #e39a1c;transform:scale(1.04);position:relative}
 .add{background:none;border-style:dashed;color:var(--main)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .row+.row,.per+.row{border-top:1px solid var(--line)}
@@ -140,7 +141,7 @@ function render() {
     : { timer: timerView, day: dayView, settings: settingsView }[tab]();
   tick();
 }
-const chips = kind => `<h2>${KINDS[kind]}${db[kind].some(x => !x.hidden) ? '<span class="sub">長押しで編集</span>' : ''}</h2><div class="chips">${db[kind].filter(x => !x.hidden).map(x =>
+const chips = kind => `<h2>${KINDS[kind]}${db[kind].some(x => !x.hidden) ? '<span class="sub">長押しで編集・動かして並べ替え</span>' : ''}</h2><div class="chips">${db[kind].filter(x => !x.hidden).map(x =>
   `<button data-act="pick" data-kind="${kind}" data-id="${esc(x.id)}" aria-pressed="${sel[kind] === x.id}">${esc(x.name)}</button>`).join('')}
   <button class="add" data-act="item" data-kind="${kind}">＋ ${KINDS[kind]}を追加</button></div>`;
 const big = (act, label, pid, tid, cls = '') => `<button class="big ${cls}" data-act="${act}">${label}<small>${esc(nameOf('products', pid))}／${esc(nameOf('tasks', tid))}</small></button>`;
@@ -320,18 +321,70 @@ document.addEventListener('keydown', e => {
   saveOrder(kind, ids);
   document.querySelectorAll(`[data-grip=${kind}]`)[i + d]?.focus();
 });
-// 長押しで編集。指を動かしたとき（スクロール）は取り消し、離したときのタップは無視する
-let hold = null, held = false;
+// 長押しで持ち上げる。そのまま離すと編集、動かすと並べ替え。持ち上げる前に指が動いたらスクロールとみなす
+let hold = null, held = false, lift = null;
 const endHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+function dropLift() {
+  if (!lift) return;
+  cancelAnimationFrame(lift.frame);
+  lift.el.classList.remove('lift');
+  lift = null;
+}
+function liftStep() {
+  if (!lift) return;
+  cancelAnimationFrame(lift.frame);
+  const { el, x, y } = lift;
+  if (!el.isConnected) return dropLift();
+  if (lift.moved) {
+    if (y < 70) scrollBy(0, -6); else if (y > innerHeight - 190) scrollBy(0, 6);
+    const to = document.elementFromPoint(x, y)?.closest('[data-act=pick]');
+    if (to !== lift.last) {
+      lift.last = to;
+      if (to && to !== el && to.parentElement === el.parentElement) {
+        // 持っているボタンは動かさず、間のボタンを反対側へ移す
+        const down = el.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING;
+        for (let n = null; n !== to;) {
+          n = down ? el.nextElementSibling : el.previousElementSibling;
+          if (down) el.before(n); else el.after(n);
+        }
+      }
+    }
+  }
+  lift.frame = requestAnimationFrame(liftStep);
+}
 document.addEventListener('pointerdown', e => {
+  if (lift) return;
   endHold(); held = false;
-  const b = e.target.closest('[data-act=pick]');
-  if (!b || !e.isPrimary || e.button !== 0) return;
-  const { kind, id } = b.dataset;
-  hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { hold = null; held = true; itemForm(kind, id); }, 500) };
+  const el = e.target.closest('[data-act=pick]');
+  if (!el || !e.isPrimary || e.button !== 0) return;
+  hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    lift = { el, id: e.pointerId, x: hold.x, y: hold.y, x0: hold.x, y0: hold.y, last: el, moved: false };
+    hold = null; held = true;
+    el.classList.add('lift');
+    liftStep();
+  }, 500) };
 });
-document.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) endHold(); });
-for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, endHold);
+document.addEventListener('pointermove', e => {
+  if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) endHold();
+  if (!lift || e.pointerId !== lift.id) return;
+  lift.x = e.clientX; lift.y = e.clientY;
+  if (Math.hypot(lift.x - lift.x0, lift.y - lift.y0) > 10) lift.moved = true;
+});
+// 持ち上げている間は、画面がスクロールしないようにする
+document.addEventListener('touchmove', e => { if (lift && e.cancelable) e.preventDefault(); }, { passive: false });
+document.addEventListener('pointerup', e => {
+  endHold();
+  if (!lift || e.pointerId !== lift.id) return;
+  liftStep();
+  if (!lift) return;
+  const { el, moved } = lift, { kind, id } = el.dataset;
+  const ids = [...el.parentElement.querySelectorAll('[data-act=pick]')].map(b => b.dataset.id);
+  dropLift();
+  if (!moved) return itemForm(kind, id);
+  // 非表示の項目は元の位置に残す
+  change(() => { const by = new Map(db[kind].map(x => [x.id, x])); let i = 0; db[kind] = db[kind].map(x => x.hidden ? x : by.get(ids[i++])); });
+});
+document.addEventListener('pointercancel', e => { endHold(); if (lift && e.pointerId === lift.id) { dropLift(); render(); } });
 addEventListener('scroll', endHold, { passive: true });
 document.addEventListener('contextmenu', e => { if (e.target.closest('[data-act=pick]')) e.preventDefault(); });
 document.addEventListener('click', e => { if (held && e.detail) { held = false; e.preventDefault(); e.stopPropagation(); } }, true);

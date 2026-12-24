@@ -37,6 +37,10 @@ h2 .sub{font-weight:400;margin-left:8px}
 .row+.row,.per+.row{border-top:1px solid var(--line)}
 .sub{color:var(--sub);font-size:15px}
 .list button{width:100%;border:0;border-radius:0;padding:12px 0;text-align:left;font-weight:400;background:none}
+.item{display:flex;align-items:center;background:var(--card)}.item+.item{border-top:1px solid var(--line)}
+.item .row{flex:1;min-width:0}
+.list .grip{width:52px;flex:none;text-align:center;font-size:26px;line-height:1;color:var(--sub);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.item.drag{background:var(--soft);outline:3px solid var(--main);border-radius:8px;position:relative}
 .head{font-weight:700;font-size:19px;margin-bottom:4px}
 .task{padding:7px 0}
 .per{text-align:right;padding-bottom:8px}
@@ -174,8 +178,8 @@ function dayView() {
   : '<p class="sub">この日の記録はありません。</p>') + '<button class="wide add" data-act="edit">＋ 記録を追加</button>';
 }
 function settingsView() {
-  return '<h1>設定</h1>' + Object.keys(KINDS).map(k => `<h2>${KINDS[k]}</h2><section class="card list">${db[k].map(x =>
-    `<button class="row" data-act="item" data-kind="${k}" data-id="${esc(x.id)}"><span class="name">${esc(x.name)}</span><span class="sub">${x.hidden ? '非表示' : '編集'}</span></button>`).join('') || '<span class="sub">まだ登録がありません。</span>'}</section>
+  return '<h1>設定</h1>' + Object.keys(KINDS).map(k => `<h2>${KINDS[k]}${db[k].length > 1 ? '<span class="sub">≡ を上下に動かすと並べ替え</span>' : ''}</h2><section class="card list">${db[k].map(x =>
+    `<div class="item" data-row="${esc(x.id)}"><button class="row" data-act="item" data-kind="${k}" data-id="${esc(x.id)}"><span class="name">${esc(x.name)}</span><span class="sub">${x.hidden ? '非表示' : '編集'}</span></button>${db[k].length > 1 ? `<button class="grip" data-grip="${k}" aria-label="${esc(x.name)}を並べ替え（上下の矢印キーでも移動）">≡</button>` : ''}</div>`).join('') || '<span class="sub">まだ登録がありません。</span>'}</section>
     <button class="wide add" data-act="item" data-kind="${k}">＋ ${KINDS[k]}を追加</button>`).join('') +
   `<h2>バックアップ</h2><p class="sub">記録はこのiPhoneの中だけに保存されます。故障や機種変更に備えて、ときどき書き出してください。</p>
   <button class="wide" data-act="export">バックアップを書き出す</button><button class="wide" data-act="import">バックアップを読み込む</button>`;
@@ -270,6 +274,52 @@ const acts = {
   shift: d => { day = shiftDay(day, +d.id); render(); },
   item: d => itemForm(d.kind, d.id), edit: d => recordForm(d.id), close, export: exportData, import: () => $('#file').click()
 };
+// 設定の並べ替え。つかんだ行は動かさず隣の行を入れ替えるので、指の追跡が途切れない
+let drag = null;
+const rowIds = list => [...list.querySelectorAll('[data-row]')].map(x => x.dataset.row);
+function saveOrder(kind, ids) {
+  change(() => db[kind].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)));
+}
+function dragStep() {
+  if (!drag) return;
+  cancelAnimationFrame(drag.frame);
+  const { row } = drag;
+  if (!row.isConnected) { drag = null; return; }
+  const top = 70, bottom = innerHeight - 130;
+  if (drag.y < top) scrollBy(0, -6); else if (drag.y > bottom) scrollBy(0, 6);
+  const mid = x => { const b = x.getBoundingClientRect(); return b.top + b.height / 2; };
+  let n;
+  while ((n = row.previousElementSibling) && drag.y < mid(n)) row.after(n);
+  while ((n = row.nextElementSibling) && drag.y > mid(n)) row.before(n);
+  drag.frame = requestAnimationFrame(dragStep);
+}
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('[data-grip]');
+  if (!g || drag || !e.isPrimary || e.button !== 0) return;
+  const row = g.closest('.item');
+  drag = { row, list: row.parentElement, kind: g.dataset.grip, id: e.pointerId, y: e.clientY };
+  row.classList.add('drag');
+  dragStep();
+});
+document.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) drag.y = e.clientY; });
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (t === 'pointerup') { drag.y = e.clientY; dragStep(); }
+  if (!drag) return;
+  const { list, kind, frame } = drag;
+  cancelAnimationFrame(frame); drag = null;
+  if (t === 'pointerup') saveOrder(kind, rowIds(list)); else render();
+});
+document.addEventListener('keydown', e => {
+  const g = e.target.closest?.('[data-grip]'), d = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!g || !d || drag) return;
+  e.preventDefault();
+  const row = g.closest('.item'), ids = rowIds(row.parentElement), kind = g.dataset.grip, i = ids.indexOf(row.dataset.row);
+  if (i + d < 0 || i + d >= ids.length) return;
+  ids.splice(i + d, 0, ...ids.splice(i, 1));
+  saveOrder(kind, ids);
+  document.querySelectorAll(`[data-grip=${kind}]`)[i + d]?.focus();
+});
 // 長押しで編集。指を動かしたとき（スクロール）は取り消し、離したときのタップは無視する
 let hold = null, held = false;
 const endHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
